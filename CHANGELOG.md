@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- added: `createSweepTransaction`, and the sent `amount` and `dust` on every created transaction.
+- fixed: Light wallet transactions over the network's size limit are refused when they are built.
+
 ## 0.6.0 (2026-11-25)
 
 - added: `signBytes`, which signs bytes with the spend key derived from a mnemonic and returns the `SigV2` signature for the wallet's primary address. It needs no open wallet, so it works on both backends.

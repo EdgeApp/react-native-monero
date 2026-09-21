@@ -208,9 +208,9 @@ struct RetainedTx {
 
 /**
  * Signed transactions awaiting broadcast, keyed by the signedTx hex returned to
- * JS from createTransaction.
+ * JS from createTransaction and createSweepTransaction.
  *
- * Edge signs a transaction in createTransaction and broadcasts it later in a
+ * Edge signs a transaction in one of those calls and broadcasts it later in a
  * separate broadcastTransaction call (after the user confirms). We retain the
  * fully-signed PendingTransaction here and broadcast it directly, instead of
  * serializing it to a file and reloading it in broadcastTransaction. The file
@@ -219,10 +219,10 @@ struct RetainedTx {
  * a *signed* one, so the magic prefixes never match and every full-node send
  * fails with "Failed to load transaction from file". Broadcasting the retained
  * PendingTransaction with commit("") works on both the LWS and full-node
- * backends. Every createTransaction retains, including fee-estimation calls
- * (getMaxSpendable) that never broadcast. Entries are disposed on broadcast,
- * when the owning wallet is closed/deleted, or oldest-first once a wallet
- * reaches MAX_RETAINED_TXS_PER_WALLET.
+ * backends. Every createTransaction and createSweepTransaction retains,
+ * including fee-estimation calls that never broadcast. Entries are disposed on
+ * broadcast, when the owning wallet is closed/deleted, or oldest-first once a
+ * wallet reaches MAX_RETAINED_TXS_PER_WALLET.
  *
  * Thread-safety: same serial-bridge-queue guarantee as g_wallets.
  */
@@ -845,41 +845,26 @@ static std::vector<std::string> splitString(const std::string& str, char delimit
 }
 
 /**
- * Create a transaction (multi-recipient supported).
- * Args: walletId, addresses (comma-separated), amounts (comma-separated), priority, documentDirectory (unused)
- * Returns: JSON with txid, signedTxHex, and fee
+ * Build and sign a transaction to the given addresses, retaining it for a
+ * later broadcastTransaction. Without amounts, this sweeps the main account
+ * (account 0) to the single address, with no change output. A sweep leaves
+ * the wallet's other accounts alone, and a full node also skips outputs worth
+ * less than their own fee, so its amount plus fee can be less than the
+ * unlocked balance in getWalletStatus, which covers every account.
+ * Returns: JSON with txid, signedTxHex, fee, amount (the sum sent to the
+ * destinations, fee excluded), and dust, all in atomic units
  */
-std::string createTransaction(const std::vector<std::string> &args) {
-  std::string walletId = args[0];
-  std::string addressesStr = args[1];
-  std::string amountsStr = args[2];
-  int priority = std::stoi(args[3]);
-  // args[4] (documentDirectory) is kept for arg-count compatibility; unused.
-
+static std::string buildTransaction(
+  const std::string& walletId,
+  const std::vector<std::string>& addresses,
+  const Monero::optional<std::vector<uint64_t>>& optAmounts,
+  int priority
+) {
   WalletEntry& entry = findWalletOrThrow(walletId);
   Monero::Wallet* wallet = entry.wallet;
-  
-  std::vector<std::string> addresses = splitString(addressesStr, ',');
-  std::vector<std::string> amountStrs = splitString(amountsStr, ',');
-  
-  if (addresses.empty() || addresses.size() != amountStrs.size()) {
-    throw std::runtime_error("Addresses and amounts must have same length and not be empty");
-  }
-  
-  std::vector<uint64_t> amounts;
-  for (const auto& amt : amountStrs) {
-    amounts.push_back(std::stoull(amt));
-  }
 
-  Monero::optional<std::vector<uint64_t>> optAmounts;
-  if (addresses.size() == 1 && amounts.size() == 1 && amounts[0] == 0) {
-    optAmounts = std::nullopt;
-  } else {
-    optAmounts = amounts;
-  }
-  
   wallet->pauseRefresh();
-  
+
   Monero::PendingTransaction* ptx = wallet->createTransactionMultDest(
     addresses,
     "",
@@ -887,19 +872,19 @@ std::string createTransaction(const std::vector<std::string> &args) {
     0,
     static_cast<Monero::PendingTransaction::Priority>(priority)
   );
-  
+
   wallet->startRefresh();
-  
+
   if (ptx == nullptr) {
     throw std::runtime_error("Failed to create transaction");
   }
-  
+
   if (ptx->status() != Monero::PendingTransaction::Status_Ok) {
     std::string error = ptx->errorString();
     wallet->disposeTransaction(ptx);
     throw std::runtime_error("Transaction error: " + error);
   }
-  
+
   std::vector<std::string> txIds = ptx->txid();
 
   // Reject payments the wallet split into multiple on-chain transactions.
@@ -912,12 +897,19 @@ std::string createTransaction(const std::vector<std::string> &args) {
   if (txIds.size() != 1) {
     std::string count = std::to_string(txIds.size());
     wallet->disposeTransaction(ptx);
+    if (!optAmounts) {
+      throw std::runtime_error(
+        "The wallet has too many outputs to empty in one transaction; "
+        "send part of the balance first");
+    }
     throw std::runtime_error(
       "Transaction would split into " + count +
       " transactions; send a smaller amount");
   }
   std::string txHash = txIds[0];
   uint64_t fee = ptx->fee();
+  uint64_t amount = ptx->amount();
+  uint64_t dust = ptx->dust();
 
   // The txid doubles as the `signedTxHex` token returned to JS: it only
   // identifies the retained PendingTransaction in g_retainedTxs, and the
@@ -931,7 +923,64 @@ std::string createTransaction(const std::vector<std::string> &args) {
   // eviction or the wallet-close sweep.
   retainTx(walletId, wallet, txHash, ptx);
 
-  return "{\"txid\":\"" + txHash + "\",\"signedTxHex\":\"" + txHash + "\",\"fee\":\"" + std::to_string(fee) + "\"}";
+  return "{\"txid\":\"" + txHash + "\",\"signedTxHex\":\"" + txHash +
+    "\",\"fee\":\"" + std::to_string(fee) +
+    "\",\"amount\":\"" + std::to_string(amount) +
+    "\",\"dust\":\"" + std::to_string(dust) + "\"}";
+}
+
+/**
+ * Create a transaction (multi-recipient supported).
+ * A single recipient with amount 0 sweeps the wallet, the same as
+ * createSweepTransaction.
+ * Args: walletId, addresses (comma-separated), amounts (comma-separated), priority, documentDirectory (unused)
+ * Returns: JSON with txid, signedTxHex, fee, amount, and dust
+ */
+std::string createTransaction(const std::vector<std::string> &args) {
+  std::string walletId = args[0];
+  std::string addressesStr = args[1];
+  std::string amountsStr = args[2];
+  int priority = std::stoi(args[3]);
+  // args[4] (documentDirectory) is kept for arg-count compatibility; unused.
+
+  std::vector<std::string> addresses = splitString(addressesStr, ',');
+  std::vector<std::string> amountStrs = splitString(amountsStr, ',');
+
+  if (addresses.empty() || addresses.size() != amountStrs.size()) {
+    throw std::runtime_error("Addresses and amounts must have same length and not be empty");
+  }
+
+  std::vector<uint64_t> amounts;
+  for (const auto& amt : amountStrs) {
+    amounts.push_back(std::stoull(amt));
+  }
+
+  Monero::optional<std::vector<uint64_t>> optAmounts;
+  if (addresses.size() == 1 && amounts.size() == 1 && amounts[0] == 0) {
+    optAmounts = std::nullopt;
+  } else {
+    optAmounts = amounts;
+  }
+
+  return buildTransaction(walletId, addresses, optAmounts, priority);
+}
+
+/**
+ * Sweep the main account (account 0) to one address, with no change output.
+ * The wallet picks the amount; read it from the returned `amount`. That plus
+ * the fee can be less than the wallet's unlocked balance (see
+ * buildTransaction). Rejected if the outputs do not fit in one transaction,
+ * and retained like any other build.
+ * Args: walletId, address, priority, documentDirectory (unused)
+ * Returns: same JSON as createTransaction
+ */
+std::string createSweepTransaction(const std::vector<std::string> &args) {
+  std::string walletId = args[0];
+  std::string address = args[1];
+  int priority = std::stoi(args[2]);
+  // args[3] (documentDirectory) is unused, and only mirrors createTransaction.
+
+  return buildTransaction(walletId, {address}, std::nullopt, priority);
 }
 
 /**
@@ -1190,6 +1239,7 @@ const MoneroMethod moneroMethods[] = {
   { "closeWallet", 1, closeWallet },
   { "deleteWallet", 3, deleteWallet },
   { "createTransaction", 5, createTransaction },
+  { "createSweepTransaction", 4, createSweepTransaction },
   { "broadcastTransaction", 3, broadcastTransaction },
   { "parseUri", 2, parseUri },
   { "encodeUri", 6, encodeUri },

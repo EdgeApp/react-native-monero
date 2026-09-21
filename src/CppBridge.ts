@@ -248,10 +248,13 @@ export class CppBridge {
    * reports that it must be recreated), and all are released when the wallet
    * closes. Payments the wallet would split into multiple on-chain
    * transactions are rejected, so a later broadcast is atomic.
+   *
+   * A single recipient with the amount `'0'` sweeps the wallet. New code
+   * should call createSweepTransaction for that.
    * @param walletId - Unique identifier for the wallet
    * @param recipients - Array of recipients with addresses and amounts (atomic units)
    * @param priority - Transaction priority (0=Default, 1=Low, 2=Medium, 3=High)
-   * @returns SignedTransaction with txid, signedTxHex, and fee (atomic units)
+   * @returns SignedTransaction with txid, signedTxHex, fee, amount, and dust (atomic units)
    */
   async createTransaction(
     walletId: string,
@@ -265,6 +268,35 @@ export class CppBridge {
       walletId,
       addresses,
       amounts,
+      priority.toString(),
+      this.module.documentDirectory
+    ])
+    return JSON.parse(response) as SignedTransaction
+  }
+
+  /**
+   * Sweep the wallet's main account (account 0) to one address, with no
+   * change output. The wallet picks the amount, so read it from the returned
+   * `amount`. Like createTransaction, the result is signed, retained natively
+   * for a later broadcastTransaction, and rejected if the outputs do not fit
+   * in one on-chain transaction.
+   *
+   * The amount plus the fee can be less than `unlockedBalance` in the wallet
+   * status, which covers every account. A full node also skips outputs worth
+   * less than their own fee.
+   * @param walletId - Unique identifier for the wallet
+   * @param address - The destination address
+   * @param priority - Transaction priority (0=Default, 1=Low, 2=Medium, 3=High)
+   * @returns SignedTransaction with txid, signedTxHex, fee, amount, and dust (atomic units)
+   */
+  async createSweepTransaction(
+    walletId: string,
+    address: string,
+    priority: TransactionPriority
+  ): Promise<SignedTransaction> {
+    const response = await this.module.callMonero('createSweepTransaction', [
+      walletId,
+      address,
       priority.toString(),
       this.module.documentDirectory
     ])
