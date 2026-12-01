@@ -39,6 +39,8 @@ interface PackConfig {
   commands?: string[]
   /** Environment for the install, build, pack and test commands (a larger Node heap). */
   env?: Record<string, string>
+  /** Logs the module's own build writes (globs); their tails are printed when the pack fails. */
+  failureLogs?: string[]
   /** The build stage's limit. */
   timeout: string
 }
@@ -47,7 +49,8 @@ interface PackConfig {
  * A native module, built on a Mac: `npm pack`'s prepack runs
  * scripts/build-native.ts, which builds the Android libraries with the NDK
  * and the iOS xcframework with Xcode, so the tarball carries both. cmake
- * comes from the Android SDK and llvm-objcopy from the NDK, linked into
+ * comes from the Android SDK and llvm-objcopy from NDK r29 (older ones
+ * refuse its wildcard localize on Mach-O objects), linked into
  * .mason-bin. libzmq's autogen.sh needs autotools, which a pool Mac may
  * lack, so GNU m4, autoconf, automake and libtool, and pkgconf (whose
  * pkg.m4 libzmq's configure.ac needs), are built from pinned releases, each
@@ -59,7 +62,7 @@ export const PACK: PackConfig = {
   installer: 'npm',
   native: true,
   build: [
-    'mkdir -p .mason-bin && ln -sf "$ANDROID_HOME/ndk/26.1.10909125/toolchains/llvm/prebuilt/darwin-x86_64/bin/llvm-objcopy" .mason-bin/llvm-objcopy',
+    'mkdir -p .mason-bin && ln -sf "$ANDROID_HOME/ndk/29.0.14206865/toolchains/llvm/prebuilt/darwin-x86_64/bin/llvm-objcopy" .mason-bin/llvm-objcopy',
     'test -x .mason-tools/bin/m4 || (mkdir -p .mason-tools/src && cd .mason-tools/src && curl -fsSLO https://ftp.gnu.org/gnu/m4/m4-1.4.21.tar.xz && echo "f25c6ab51548a73a75558742fb031e0625d6485fe5f9155949d6486a2408ab66  m4-1.4.21.tar.xz" | shasum -a 256 -c - && tar -xf m4-1.4.21.tar.xz && cd m4-1.4.21 && ./configure --quiet --prefix="$(cd ../.. && pwd)" && make -s && make -s install)',
     'test -x .mason-tools/bin/autoreconf || (mkdir -p .mason-tools/src && cd .mason-tools/src && curl -fsSLO https://ftp.gnu.org/gnu/autoconf/autoconf-2.73.tar.gz && echo "259ddfa3bddc799cfb81489cc0f17dfdf1bd6d1505dda53c0f45ff60d6a4f9a7  autoconf-2.73.tar.gz" | shasum -a 256 -c - && tar -xf autoconf-2.73.tar.gz && cd autoconf-2.73 && ./configure --quiet --prefix="$(cd ../.. && pwd)" && make -s && make -s install)',
     'test -x .mason-tools/bin/automake || (mkdir -p .mason-tools/src && cd .mason-tools/src && curl -fsSLO https://ftp.gnu.org/gnu/automake/automake-1.20.tar.xz && echo "f6f34dad4cbe395715762b0710f7c511e39bd5cf777e6b95818ccbecf7714248  automake-1.20.tar.xz" | shasum -a 256 -c - && tar -xf automake-1.20.tar.xz && cd automake-1.20 && ./configure --quiet --prefix="$(cd ../.. && pwd)" && make -s && make -s install)',
@@ -70,7 +73,7 @@ export const PACK: PackConfig = {
     node: '22',
     java: '17',
     xcode: '>=26',
-    android: ['ndk;26.1.10909125', 'cmake;3.22.1'],
+    android: ['ndk;26.1.10909125', 'ndk;29.0.14206865', 'cmake;3.22.1'],
     androidLicenses: 'accept'
   },
   path: [
@@ -87,6 +90,7 @@ export const PACK: PackConfig = {
     'cmake',
     'llvm-objcopy'
   ],
+  failureLogs: ['tmp/logs/*.log'],
   env: {
     GIT_CONFIG_COUNT: '1',
     GIT_CONFIG_KEY_0: 'url.https://github.com/.insteadOf',
@@ -328,6 +332,22 @@ export async function ensureCommands(
   }
 }
 
+/**
+ * Prints the last lines of each log the module's build wrote, since a native
+ * build leaves the real error in its own files on the node.
+ */
+export async function printFailureLogs(
+  ctx: Stage,
+  globs: string[] = PACK.failureLogs ?? []
+): Promise<void> {
+  for (const glob of globs) {
+    await ctx.sh(
+      `for f in ${glob}; do [ -f "$f" ] && { echo "== $f"; tail -n 80 "$f"; }; done; true`,
+      { allowFailure: true }
+    )
+  }
+}
+
 export async function packBuild(ctx: Stage): Promise<PackBuild> {
   const pins = parsePins(ctx.run.params.pins)
   const pkgPath = join(ctx.workspace, 'package.json')
@@ -353,7 +373,12 @@ export async function packBuild(ctx: Stage): Promise<PackBuild> {
   const out = join(ctx.workspace, OUT)
   await mkdir(out, { recursive: true })
   await ctx.log.section('pack', async () => {
-    await ctx.sh(withPath(`npm pack --pack-destination ${OUT}`), { env })
+    try {
+      await ctx.sh(withPath(`npm pack --pack-destination ${OUT}`), { env })
+    } catch (error) {
+      await printFailureLogs(ctx)
+      throw error
+    }
   })
   const packed = (await readdir(out)).filter(f => f.endsWith('.tgz'))
   if (packed.length !== 1) {
