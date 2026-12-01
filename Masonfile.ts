@@ -48,25 +48,47 @@ interface PackConfig {
  * scripts/build-native.ts, which builds the Android libraries with the NDK
  * and the iOS xcframework with Xcode, so the tarball carries both. cmake
  * comes from the Android SDK and llvm-objcopy from the NDK, linked into
- * .mason-bin. The autotools libzmq's autogen.sh needs are Homebrew
- * packages, which Mason installs through the node's helper.
+ * .mason-bin. libzmq's autogen.sh needs autotools, which a pool Mac may
+ * lack, so GNU m4, autoconf, automake and libtool are built from pinned
+ * releases, each checked against its SHA-256, into .mason-tools (about four
+ * minutes), installing nothing on the Mac. GitHub's SSH URLs in fetched
+ * sources are read over HTTPS, since a pool Mac has no GitHub key.
  */
 export const PACK: PackConfig = {
   installer: 'npm',
   native: true,
   build: [
-    'mkdir -p .mason-bin && ln -sf "$ANDROID_HOME/ndk/26.1.10909125/toolchains/llvm/prebuilt/darwin-x86_64/bin/llvm-objcopy" .mason-bin/llvm-objcopy'
+    'mkdir -p .mason-bin && ln -sf "$ANDROID_HOME/ndk/26.1.10909125/toolchains/llvm/prebuilt/darwin-x86_64/bin/llvm-objcopy" .mason-bin/llvm-objcopy',
+    'test -x .mason-tools/bin/m4 || (mkdir -p .mason-tools/src && cd .mason-tools/src && curl -fsSLO https://ftp.gnu.org/gnu/m4/m4-1.4.21.tar.xz && echo "f25c6ab51548a73a75558742fb031e0625d6485fe5f9155949d6486a2408ab66  m4-1.4.21.tar.xz" | shasum -a 256 -c - && tar -xf m4-1.4.21.tar.xz && cd m4-1.4.21 && ./configure --quiet --prefix="$(cd ../.. && pwd)" && make -s && make -s install)',
+    'test -x .mason-tools/bin/autoreconf || (mkdir -p .mason-tools/src && cd .mason-tools/src && curl -fsSLO https://ftp.gnu.org/gnu/autoconf/autoconf-2.73.tar.gz && echo "259ddfa3bddc799cfb81489cc0f17dfdf1bd6d1505dda53c0f45ff60d6a4f9a7  autoconf-2.73.tar.gz" | shasum -a 256 -c - && tar -xf autoconf-2.73.tar.gz && cd autoconf-2.73 && ./configure --quiet --prefix="$(cd ../.. && pwd)" && make -s && make -s install)',
+    'test -x .mason-tools/bin/automake || (mkdir -p .mason-tools/src && cd .mason-tools/src && curl -fsSLO https://ftp.gnu.org/gnu/automake/automake-1.20.tar.xz && echo "f6f34dad4cbe395715762b0710f7c511e39bd5cf777e6b95818ccbecf7714248  automake-1.20.tar.xz" | shasum -a 256 -c - && tar -xf automake-1.20.tar.xz && cd automake-1.20 && ./configure --quiet --prefix="$(cd ../.. && pwd)" && make -s && make -s install)',
+    'test -x .mason-tools/bin/libtoolize || (mkdir -p .mason-tools/src && cd .mason-tools/src && curl -fsSLO https://ftp.gnu.org/gnu/libtool/libtool-2.6.2.tar.xz && echo "2ef1067c16c97db930fd740cc9bc3d3ba9a583804ae5ac42cc3e8719e49e191e  libtool-2.6.2.tar.xz" | shasum -a 256 -c - && tar -xf libtool-2.6.2.tar.xz && cd libtool-2.6.2 && ./configure --quiet --prefix="$(cd ../.. && pwd)" && make -s && make -s install)'
   ],
   tools: {
     node: '22',
     java: '17',
     xcode: '>=26',
     android: ['ndk;26.1.10909125', 'cmake;3.22.1'],
-    androidLicenses: 'accept',
-    brew: ['autoconf', 'automake', 'libtool']
+    androidLicenses: 'accept'
   },
-  path: ['$PWD/.mason-bin', '$ANDROID_HOME/cmake/3.22.1/bin'],
-  commands: ['autoreconf', 'automake', 'glibtoolize', 'cmake', 'llvm-objcopy'],
+  path: [
+    '$PWD/.mason-tools/bin',
+    '$PWD/.mason-bin',
+    '$ANDROID_HOME/cmake/3.22.1/bin'
+  ],
+  commands: [
+    'm4',
+    'autoreconf',
+    'automake',
+    'libtoolize',
+    'cmake',
+    'llvm-objcopy'
+  ],
+  env: {
+    GIT_CONFIG_COUNT: '1',
+    GIT_CONFIG_KEY_0: 'url.https://github.com/.insteadOf',
+    GIT_CONFIG_VALUE_0: 'git@github.com:'
+  },
   timeout: '4h'
 }
 
