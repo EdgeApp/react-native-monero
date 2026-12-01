@@ -72,7 +72,8 @@ export const PACK: PackConfig = {
   tools: {
     node: '22',
     java: '17',
-    xcode: '>=26',
+    // Xcode 27's libc++ refuses the iOS version libzmq builds for.
+    xcode: '>=26 <27',
     android: ['ndk;26.1.10909125', 'ndk;29.0.14206865', 'cmake;3.22.1'],
     androidLicenses: 'accept'
   },
