@@ -35,6 +35,8 @@ interface PackConfig {
   tools: Tools
   /** Directories put first on PATH for every build command; the shell expands them ($ANDROID_HOME). */
   path?: string[]
+  /** Shell statements run before every build command (exports the shell must compute). */
+  prelude?: string[]
   /** Commands the build needs on PATH, checked before `npm pack`. */
   commands?: string[]
   /** Environment for the install, build, pack and test commands (a larger Node heap). */
@@ -77,6 +79,9 @@ export const PACK: PackConfig = {
     android: ['ndk;26.1.10909125', 'ndk;29.0.14206865', 'cmake;3.22.1'],
     androidLicenses: 'accept'
   },
+  // Host compiles use the selected Xcode's macOS SDK: otherwise they reach
+  // the Command Line Tools' newer SDK, which Xcode 26's linker cannot read.
+  prelude: ['export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"'],
   path: [
     '$PWD/.mason-tools/bin',
     '$PWD/.mason-bin',
@@ -310,12 +315,17 @@ export function installCommands(pinned: boolean): string[] {
     : ['npm ci --ignore-scripts --no-audit --no-fund']
 }
 
-/** A command with the config's directories first on PATH, as the shell expands them. */
+/**
+ * A command after the config's prelude, with its directories first on PATH,
+ * as the shell expands them.
+ */
 export function withPath(
   cmd: string,
-  dirs: string[] = PACK.path ?? []
+  dirs: string[] = PACK.path ?? [],
+  prelude: string[] = PACK.prelude ?? []
 ): string {
-  return dirs.length > 0 ? `export PATH="${dirs.join(':')}:$PATH"; ${cmd}` : cmd
+  const path = dirs.length > 0 ? [`export PATH="${dirs.join(':')}:$PATH"`] : []
+  return [...prelude, ...path, cmd].join('; ')
 }
 
 /**
