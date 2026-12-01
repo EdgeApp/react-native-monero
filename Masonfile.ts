@@ -49,9 +49,10 @@ interface PackConfig {
  * and the iOS xcframework with Xcode, so the tarball carries both. cmake
  * comes from the Android SDK and llvm-objcopy from the NDK, linked into
  * .mason-bin. libzmq's autogen.sh needs autotools, which a pool Mac may
- * lack, so GNU m4, autoconf, automake and libtool are built from pinned
- * releases, each checked against its SHA-256, into .mason-tools (about four
- * minutes), installing nothing on the Mac. GitHub's SSH URLs in fetched
+ * lack, so GNU m4, autoconf, automake and libtool, and pkgconf (whose
+ * pkg.m4 libzmq's configure.ac needs), are built from pinned releases, each
+ * checked against its SHA-256, into .mason-tools (about five minutes),
+ * installing nothing on the Mac. GitHub's SSH URLs in fetched
  * sources are read over HTTPS, since a pool Mac has no GitHub key.
  */
 export const PACK: PackConfig = {
@@ -62,7 +63,8 @@ export const PACK: PackConfig = {
     'test -x .mason-tools/bin/m4 || (mkdir -p .mason-tools/src && cd .mason-tools/src && curl -fsSLO https://ftp.gnu.org/gnu/m4/m4-1.4.21.tar.xz && echo "f25c6ab51548a73a75558742fb031e0625d6485fe5f9155949d6486a2408ab66  m4-1.4.21.tar.xz" | shasum -a 256 -c - && tar -xf m4-1.4.21.tar.xz && cd m4-1.4.21 && ./configure --quiet --prefix="$(cd ../.. && pwd)" && make -s && make -s install)',
     'test -x .mason-tools/bin/autoreconf || (mkdir -p .mason-tools/src && cd .mason-tools/src && curl -fsSLO https://ftp.gnu.org/gnu/autoconf/autoconf-2.73.tar.gz && echo "259ddfa3bddc799cfb81489cc0f17dfdf1bd6d1505dda53c0f45ff60d6a4f9a7  autoconf-2.73.tar.gz" | shasum -a 256 -c - && tar -xf autoconf-2.73.tar.gz && cd autoconf-2.73 && ./configure --quiet --prefix="$(cd ../.. && pwd)" && make -s && make -s install)',
     'test -x .mason-tools/bin/automake || (mkdir -p .mason-tools/src && cd .mason-tools/src && curl -fsSLO https://ftp.gnu.org/gnu/automake/automake-1.20.tar.xz && echo "f6f34dad4cbe395715762b0710f7c511e39bd5cf777e6b95818ccbecf7714248  automake-1.20.tar.xz" | shasum -a 256 -c - && tar -xf automake-1.20.tar.xz && cd automake-1.20 && ./configure --quiet --prefix="$(cd ../.. && pwd)" && make -s && make -s install)',
-    'test -x .mason-tools/bin/libtoolize || (mkdir -p .mason-tools/src && cd .mason-tools/src && curl -fsSLO https://ftp.gnu.org/gnu/libtool/libtool-2.6.2.tar.xz && echo "2ef1067c16c97db930fd740cc9bc3d3ba9a583804ae5ac42cc3e8719e49e191e  libtool-2.6.2.tar.xz" | shasum -a 256 -c - && tar -xf libtool-2.6.2.tar.xz && cd libtool-2.6.2 && ./configure --quiet --prefix="$(cd ../.. && pwd)" && make -s && make -s install)'
+    'test -x .mason-tools/bin/libtoolize || (mkdir -p .mason-tools/src && cd .mason-tools/src && curl -fsSLO https://ftp.gnu.org/gnu/libtool/libtool-2.6.2.tar.xz && echo "2ef1067c16c97db930fd740cc9bc3d3ba9a583804ae5ac42cc3e8719e49e191e  libtool-2.6.2.tar.xz" | shasum -a 256 -c - && tar -xf libtool-2.6.2.tar.xz && cd libtool-2.6.2 && ./configure --quiet --prefix="$(cd ../.. && pwd)" && make -s && make -s install)',
+    'test -x .mason-tools/bin/pkg-config || (mkdir -p .mason-tools/src && cd .mason-tools/src && curl -fsSLO https://distfiles.ariadne.space/pkgconf/pkgconf-3.0.11.tar.xz && echo "d0cd841bc8e55b9da888106c00dc256d05b7d1d8e5a46f4be4eb4c5125bd2dc4  pkgconf-3.0.11.tar.xz" | shasum -a 256 -c - && tar -xf pkgconf-3.0.11.tar.xz && cd pkgconf-3.0.11 && ./configure --quiet --prefix="$(cd ../.. && pwd)" && make -s && make -s install && ln -sf pkgconf ../../bin/pkg-config)'
   ],
   tools: {
     node: '22',
@@ -81,6 +83,7 @@ export const PACK: PackConfig = {
     'autoreconf',
     'automake',
     'libtoolize',
+    'pkg-config',
     'cmake',
     'llvm-objcopy'
   ],
