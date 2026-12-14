@@ -10,7 +10,8 @@ export default [
 
   // Global ignores need to be in their own block:
   {
-    // Typed by @mason/types, which is not on npm:
+    // The Masonfile has a tsconfig of its own (npm run types.masonfile),
+    // outside the project this typed lint reads:
     ignores: ['lib/*', 'tmp/*', 'Masonfile.*']
   }
 ]
