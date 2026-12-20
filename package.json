@@ -32,7 +32,7 @@
     "lint": "eslint .",
     "prepack": "npm run build-native",
     "prepare": "husky && lint-staged && rimraf lib && tsc",
-    "precommit": "npm run lint",
+    "precommit": "npm run lint && npm run types.masonfile",
     "build-native": "ZERO_AR_DATE=1 node -r sucrase/register ./scripts/build-native.ts",
     "test": "node -r sucrase/register --test Masonfile.test.ts",
     "types.masonfile": "tsc -p tsconfig.masonfile.json"
