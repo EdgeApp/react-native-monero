@@ -337,7 +337,7 @@ export const lwsf = defineLib({
   // Bump this whenever a patch below changes, or the build
   // silently reuses the cached (unpatched) library. The literal tag does not
   // hash the patch content, so edits here are invisible to the cache otherwise.
-  cacheTag: '4-da8e261-weightlimit',
+  cacheTag: '5-da8e261-sweepamount',
   libDeps: ['boost', 'libsodium', 'libunbound', 'libzmq', 'openssl'],
   deps: ['monero.clone'],
 
@@ -547,8 +547,27 @@ $&`
         'lwsf wallet.cpp weight patch anchors did not match the pinned source'
       )
     }
-    await writeFile(walletPath, limitedWalletCpp, 'utf8')
-    build.log('Patched wallet.cpp to enforce the weight limit')
+
+    // Patch wallet.cpp so a sweep reports the amount its recipient gets.
+    //
+    // lwsf first prices a build from an estimate, then rebuilds it with the
+    // fee its real weight needs. For a sweep that correction comes out of the
+    // only destination, but `amount` keeps the total from before it, so
+    // `PendingTransaction::amount()` is off by the difference between the fees.
+    const patchedWalletCpp = limitedWalletCpp.replace(
+      'details->amount = transfer_total;',
+      `if (subtract_from_dest)
+                details->amount = dests.front().amount;
+              else
+                details->amount = transfer_total;`
+    )
+    if (!patchedWalletCpp.includes('details->amount = dests.front().amount')) {
+      throw new Error(
+        'lwsf wallet.cpp amount patch anchor did not match the pinned source'
+      )
+    }
+    await writeFile(walletPath, patchedWalletCpp, 'utf8')
+    build.log('Patched wallet.cpp for the weight limit and the swept amount')
 
     build.exportEnv({
       PKG_CONFIG_PATH: join(prefixPath, '/lib/pkgconfig')

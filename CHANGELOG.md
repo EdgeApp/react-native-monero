@@ -4,6 +4,7 @@
 
 - added: `createSweepTransaction`, and the sent `amount` and `dust` on every created transaction.
 - fixed: Light wallet transactions over the network's size limit are refused when they are built.
+- fixed: Light wallet sweeps report the exact amount the recipient gets.
 
 ## 0.6.0 (2026-11-25)
 
