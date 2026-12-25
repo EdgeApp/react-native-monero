@@ -334,10 +334,10 @@ private:
 
 export const lwsf = defineLib({
   name: 'lwsf',
-  // Bump this whenever the rpc.cpp / config patch below changes, or the build
+  // Bump this whenever a patch below changes, or the build
   // silently reuses the cached (unpatched) library. The literal tag does not
   // hash the patch content, so edits here are invisible to the cache otherwise.
-  cacheTag: '2-da8e261-txcap',
+  cacheTag: '5-da8e261-sweepamount',
   libDeps: ['boost', 'libsodium', 'libunbound', 'libzmq', 'openssl'],
   deps: ['monero.clone'],
 
@@ -496,6 +496,78 @@ namespace nymfetch {
     }
     await writeFile(rpcPath, patchedRpcCpp, 'utf8')
     build.log('Patched rpc.cpp for api_key and nym-fetch support')
+
+    // Patch wallet.cpp to refuse a transaction that nodes would not relay.
+    //
+    // lwsf puts every input it picks into one transaction, and uses the
+    // weight only to price the fee. Nodes refuse a transaction that weighs
+    // more than half of the minimum block, minus the coinbase reservation
+    // (`get_transaction_weight_limit` in monero/src/cryptonote_core).
+    //
+    // The exact weight is only known once the transaction is signed, so an
+    // estimate comes first. That saves downloading a ring for every input,
+    // which one request cannot do for more than `max_inputs_in_rpc` of them.
+    const walletPath = join(build.cwd, 'src/wallet.cpp')
+    const walletCpp = await readFile(walletPath, 'utf8')
+    const limitedWalletCpp = walletCpp
+      .replace(
+        '            std::vector<rpc::random_outputs> decoys;\n',
+        `            constexpr std::uint64_t weight_limit =
+              CRYPTONOTE_BLOCK_GRANTED_FULL_REWARD_ZONE_V5 / 2 - CRYPTONOTE_COINBASE_BLOB_RESERVED_SIZE;
+            const auto throw_too_large = [subtract_from_dest] ()
+            {
+              throw std::runtime_error{subtract_from_dest
+                ? "The wallet has too many outputs to empty in one transaction; send part of the balance first"
+                : "The transaction is too large; send a smaller amount"};
+            };
+
+            /* The estimate can be about 20 bytes per input too high, mostly
+              from the ring offsets, so only refuse what is clearly over. */
+            const std::uint64_t estimated_weight =
+              estimate_tx_weight(spending.size(), dests.size(), mixin_count, extra.size());
+            const std::uint64_t estimate_margin = 32 * spending.size();
+            if (config::max_inputs_in_rpc < spending.size() || weight_limit + estimate_margin < estimated_weight)
+              throw_too_large();
+
+$&`
+      )
+      .replace(
+        /const std::uint64_t weight = get_transaction_weight\(.*\);\n/,
+        `$&              if (weight_limit < weight)
+                throw_too_large();
+`
+      )
+    if (
+      !limitedWalletCpp.includes(
+        'weight_limit + estimate_margin < estimated_weight'
+      ) ||
+      !limitedWalletCpp.includes('if (weight_limit < weight)')
+    ) {
+      throw new Error(
+        'lwsf wallet.cpp weight patch anchors did not match the pinned source'
+      )
+    }
+
+    // Patch wallet.cpp so a sweep reports the amount its recipient gets.
+    //
+    // lwsf first prices a build from an estimate, then rebuilds it with the
+    // fee its real weight needs. For a sweep that correction comes out of the
+    // only destination, but `amount` keeps the total from before it, so
+    // `PendingTransaction::amount()` is off by the difference between the fees.
+    const patchedWalletCpp = limitedWalletCpp.replace(
+      'details->amount = transfer_total;',
+      `if (subtract_from_dest)
+                details->amount = dests.front().amount;
+              else
+                details->amount = transfer_total;`
+    )
+    if (!patchedWalletCpp.includes('details->amount = dests.front().amount')) {
+      throw new Error(
+        'lwsf wallet.cpp amount patch anchor did not match the pinned source'
+      )
+    }
+    await writeFile(walletPath, patchedWalletCpp, 'utf8')
+    build.log('Patched wallet.cpp for the weight limit and the swept amount')
 
     build.exportEnv({
       PKG_CONFIG_PATH: join(prefixPath, '/lib/pkgconfig')

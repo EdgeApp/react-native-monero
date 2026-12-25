@@ -80,14 +80,27 @@ export type TransactionPriority = 0 | 1 | 2 | 3
 /** Recipient for createTransaction. */
 export interface Recipient {
   address: string
-  amount: string // atomic units as string to handle uint64
+  /**
+   * Atomic units, as a string to handle uint64. The amount `'0'` on
+   * a single recipient sweeps the wallet.
+   */
+  amount: string
 }
 
-/** Return type for createTransaction. */
+/** Return type for createTransaction and createSweepTransaction. */
 export interface SignedTransaction {
   txid: string
   signedTxHex: string
+  /** The network fee, in atomic units. */
   fee: string
+  /** The sum sent to the destinations, fee excluded, in atomic units. */
+  amount: string
+  /**
+   * The wallet library's own dust figure, in atomic units. This is the part of
+   * the outputs that old transaction formats could not send, so it is 0 on
+   * both backends today. It does not count outputs that a sweep skipped.
+   */
+  dust: string
 }
 
 /** Return type for broadcastTransaction. */
