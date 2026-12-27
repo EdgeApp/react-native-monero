@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.6.1 (2026-12-26)
+
+- added: Mason workflow that packs a commit of this package, so the app can be tested with it before a release. The published library behaves the same.
+
 ## 0.6.0 (2026-11-25)
 
 - added: `signBytes`, which signs bytes with the spend key derived from a mnemonic and returns the `SigV2` signature for the wallet's primary address. It needs no open wallet, so it works on both backends.
