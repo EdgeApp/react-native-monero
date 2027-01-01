@@ -1130,7 +1130,7 @@ std::string encodeUri(const std::vector<std::string> &args) {
 }
 
 /**
- * Set the API key for LWS requests.
+ * Keep this setting for the light wallets that open after this call.
  * Args: apiKey
  * Returns: "ok"
  */

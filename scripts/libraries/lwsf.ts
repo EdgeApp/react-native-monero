@@ -124,7 +124,7 @@ export const lwsf = defineLib({
   // Bump this whenever the patches in lwsfPatches.ts change, or the build
   // silently reuses the cached (unpatched) library. The literal tag does not
   // hash the patch content, so edits here are invisible to the cache otherwise.
-  cacheTag: '3-da8e261-server-address',
+  cacheTag: '4-da8e261-light-settings',
   libDeps: ['boost', 'libsodium', 'libunbound', 'libzmq', 'openssl'],
   deps: ['monero.clone'],
 

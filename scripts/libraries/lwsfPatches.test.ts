@@ -131,6 +131,31 @@ const invokeStart = rpc.indexOf('expect<std::string> invoke_payload(')
 const bind = rpc.slice(rpc.indexOf('void bind_server('), invokeStart)
 const invoke = rpc.slice(invokeStart)
 
+describe('light wallet setting', () => {
+  it('belongs to each client', () => {
+    assertOrder(header, ['struct http_client :', 'std::string api_key;', '};'])
+  })
+
+  it('is taken when the server is set', () => {
+    assertOrder(bind, [
+      'client.api_key = config::api_key();',
+      'client.server_bound = true;'
+    ])
+  })
+
+  it('is read from the client', () => {
+    assert.ok(!invoke.includes('config::api_key()'))
+    assertOrder(invoke, [
+      'const std::string& key = client.api_key;',
+      'if (!key.empty()) {',
+      '\\"api_key\\":\\"" + key + "\\"}";',
+      'nymfetch::performFetch(',
+      '          body_str,\n          nymTimeoutMs);',
+      'client.invoke(endpoint, "POST", body_str'
+    ])
+  })
+})
+
 describe('server address', () => {
   it('belongs to each client', () => {
     assertOrder(header, [

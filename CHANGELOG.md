@@ -5,6 +5,7 @@
 - added: `hasWalletServers` native method, which says that each wallet keeps its own server address.
 - changed: Keep the server address per wallet, from `openWallet` until it closes, so a light wallet keeps updating when Nym is on and another Monero wallet uses a different server. `setNymEnabled` ignores its `baseUrl` argument.
 - changed: Ignore letter case and surrounding white space in the scheme of a light wallet server address, such as `HTTPS://`.
+- changed: Keep the light wallet settings per wallet. Each light wallet keeps the settings given before its `openWallet`, until it closes.
 
 ## 0.6.1 (2026-12-26)
 

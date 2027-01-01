@@ -2,7 +2,8 @@ import { replaceOnce } from '../utils/patch'
 
 /**
  * Patches src/rpc.h so that each HTTP client keeps the address of its own
- * server, and declares `bind_server`, which fills it.
+ * server and its light wallet setting, and declares `bind_server`, which
+ * fills them.
  */
 export function patchRpcH(source: string): string {
   const withStd = replaceOnce(
@@ -32,14 +33,17 @@ export function patchRpcH(source: string): string {
     epee::net_utils::blocked_mode_client
   >
   {
+    //! Light wallet setting that goes with each request, empty for none
+    std::string api_key;
     //! scheme://host[:port] for requests over Nym, empty when not usable
     std::string nym_base_url;
     //! True once \`bind_server\` has run
     std::atomic<bool> server_bound{false};
   };
 
-  //! Keep the address of the server at \`url\` in \`client\`. Call right after
-  //! \`parse_url\`. Trims the scheme of \`url\` and makes it lower case.
+  //! Keep the address of the server at \`url\`, and the current light wallet
+  //! setting, in \`client\`. Call right after \`parse_url\`. Trims the scheme of
+  //! \`url\` and makes it lower case.
   void bind_server(http_client& client, epee::net_utils::http::url_content& url);
 `
   )
@@ -66,7 +70,8 @@ export function patchRpcCpp(source: string): string {
 #include <string>
 #include <utility>
 
-// Light wallet setting for requests (added by react-native build)
+// Setting for the light wallet that opens next (added by react-native build).
+// bind_server copies it to the client of that wallet.
 namespace lwsf { namespace config {
   static std::string g_api_key;
   const std::string& api_key() { return g_api_key; }
@@ -119,6 +124,7 @@ namespace nymfetch {
       return {error::no_response};`,
     `void bind_server(http_client& client, epee::net_utils::http::url_content& url)
   {
+    client.api_key = config::api_key();
     client.nym_base_url.clear();
 
     // The caller compares the scheme too, so change it in place.
@@ -155,9 +161,9 @@ namespace nymfetch {
       endpoint = real;
     }
 
-    // Add the light wallet setting if set (added by react-native build)
+    // Add the client's light wallet setting if set (added by react-native build)
     std::string body_str;
-    const std::string& key = config::api_key();
+    const std::string& key = client.api_key;
     if (!key.empty()) {
       std::string original(reinterpret_cast<const char*>(payload.data()), payload.size());
       size_t pos = original.rfind('}');

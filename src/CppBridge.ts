@@ -131,7 +131,8 @@ export class CppBridge {
   /**
    * Open or create a wallet. If already open, returns current status.
    * If wallet exists on disk, opens it. Otherwise creates from mnemonic.
-   * An open wallet keeps its daemon address until `closeWallet`.
+   * An open wallet keeps its daemon address, and a light wallet its
+   * `setLwsApiKey` setting, until `closeWallet`.
    * @param walletId - Unique identifier for the wallet
    * @param backend - Backend type ("lws" or "monerod")
    * @param mnemonic - The 25-word mnemonic seed
@@ -355,8 +356,15 @@ export class CppBridge {
 
   /**
    * Set the API key for LWS (Light Wallet Server) requests.
-   * Once set, the key will be included in all subsequent LWS HTTP POST requests
+   * Each light wallet takes this setting when `openWallet` runs, and keeps it
+   * until it closes. Its LWS HTTP POST requests include the setting
    * as an "api_key" field in the JSON body.
+   * An empty value leaves the field out.
+   *
+   * The setting is for the light wallet that opens next, and calls run in the
+   * order they are sent. Call this before each `openWallet` of a light wallet,
+   * and let no `setLwsApiKey` or `openWallet` for another light wallet come
+   * between the two.
    * @param apiKey - The API key to include in LWS requests
    */
   async setLwsApiKey(apiKey: string): Promise<void> {
