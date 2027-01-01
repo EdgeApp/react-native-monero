@@ -3,10 +3,28 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { patchRpcCpp } from './lwsfPatches'
+import {
+  patchRpcCpp,
+  patchRpcH,
+  patchWalletCpp,
+  patchWalletManagerCpp
+} from './lwsfPatches'
 
 // Each source is a list of short excerpts of the pinned lwsf file. The ones
 // at odd positions are the anchors of the patches:
+const rpcH = [
+  '#include <boost/variant.hpp>\n',
+  '#include <ctime>',
+  '\n#include "crypto/crypto.h"   // monero/src\n',
+  '#include "ringct/rctTypes.h" // monero/src',
+  '\nnamespace lwsf { namespace internal { namespace rpc\n{\n',
+  `  using http_client = epee::net_utils::http::http_simple_client_template<
+    epee::net_utils::blocked_mode_client
+  >;
+`,
+  '\n  enum class error : int\n'
+]
+
 const rpcCpp = [
   '#include "wire/wrapper/trusted_array.h"\n',
   '#include "wire/wrappers_impl.h"',
@@ -36,8 +54,51 @@ const rpcCpp = [
   '\n    if (!response)\n      return {error::no_response};\n  }\n'
 ]
 
+const walletCpp = [
+  `    try
+    {
+      epee::net_utils::http::url_content url{};
+`,
+  `      if (!epee::net_utils::parse_url(daemon_address, url))
+        throw std::runtime_error{"Invalid LWS URL: " + daemon_address};
+`,
+  `
+      if (!proxy_address.empty() && !setProxy(proxy_address))
+        return false;
+
+      data_->client.set_server(std::move(url.host), std::to_string(url.port), std::move(login), std::move(options));
+  }
+
+`,
+  `  void wallet::startRefresh()
+  {
+`,
+  `    const boost::lock_guard<boost::mutex> lock{thread_sync_};
+    state old_state = state::stop;
+      old_state = thread_state_;
+  }
+`
+]
+
+const walletManagerCpp = [
+  '        epee::net_utils::http::url_content url{};\n',
+  `        if (!epee::net_utils::parse_url(address, url))
+          throw std::runtime_error{"Invalid LWS URL: " + address};
+`,
+  `
+        client_prefix_ = std::move(url.uri);
+        client_.set_server(std::move(url.host), std::to_string(url.port), boost::none, std::move(options));
+`
+]
+
 const patches = {
-  patchRpcCpp: { patch: patchRpcCpp, parts: rpcCpp }
+  patchRpcH: { patch: patchRpcH, parts: rpcH },
+  patchRpcCpp: { patch: patchRpcCpp, parts: rpcCpp },
+  patchWalletCpp: { patch: patchWalletCpp, parts: walletCpp },
+  patchWalletManagerCpp: {
+    patch: patchWalletManagerCpp,
+    parts: walletManagerCpp
+  }
 }
 
 /** Asserts that the texts occur in `source`, in this order. */
@@ -63,28 +124,81 @@ for (const [name, { patch, parts }] of Object.entries(patches)) {
   })
 }
 
-// The patched source, in the parts that the tests below read:
+// The patched sources, in the parts that the tests below read:
+const header = patchRpcH(rpcH.join(''))
 const rpc = patchRpcCpp(rpcCpp.join(''))
-const invoke = rpc.slice(rpc.indexOf('expect<std::string> invoke_payload('))
+const invokeStart = rpc.indexOf('expect<std::string> invoke_payload(')
+const bind = rpc.slice(rpc.indexOf('void bind_server('), invokeStart)
+const invoke = rpc.slice(invokeStart)
 
-describe('light wallet setting', () => {
-  it('goes into the body of each request', () => {
-    assertOrder(invoke, [
-      'if (!key.empty()) {',
-      '\\"api_key\\":\\"" + key + "\\"}";',
-      'nymfetch::performFetch(',
-      'client.invoke(endpoint, "POST", body_str'
+describe('server address', () => {
+  it('belongs to each client', () => {
+    assertOrder(header, [
+      '#include <atomic>',
+      '#include <string>',
+      '#include "net/http_client.h"',
+      'struct http_client : epee::net_utils::http::http_simple_client_template<',
+      'std::string nym_base_url;',
+      'std::atomic<bool> server_bound{false};',
+      'void bind_server(http_client& client, epee::net_utils::http::url_content& url);'
     ])
   })
-})
 
-describe('request over Nym', () => {
-  it('comes before the socket connect', () => {
+  it('is built from a usable scheme, host and named port', () => {
+    assertOrder(bind, [
+      'client.nym_base_url.clear();',
+      'boost::algorithm::trim(url.schema);',
+      'boost::algorithm::to_lower(url.schema);',
+      'const bool valid_scheme = url.schema == "http" || url.schema == "https";',
+      'const bool valid_host = !url.host.empty() &&',
+      'url.host.find_first_of("@#?\\\\ \\t\\n\\v\\f\\r") == std::string::npos;',
+      "const bool valid_path = url.uri.empty() || url.uri.front() == '/';",
+      'if (valid_scheme && valid_host && valid_path)',
+      "const bool is_ipv6 = url.host.find(':') != std::string::npos;",
+      'std::string base = url.schema + "://";',
+      'base += is_ipv6 ? "[" + url.host + "]" : url.host;',
+      'if (url.port) base += ":" + std::to_string(url.port);',
+      'client.nym_base_url = std::move(base);',
+      'client.server_bound = true;'
+    ])
+  })
+
+  it('starts the request URL, and has to be set', () => {
     assertOrder(invoke, [
+      'real = std::string{prefix} + std::string{endpoint};',
+      'endpoint = real;',
       'if (nymfetch::isEnabled()) {',
+      'const std::string& base = client.nym_base_url;',
+      'if (base.empty()) return {error::no_response};',
+      'std::string path(endpoint.data(), endpoint.size());',
+      "if (path.empty() || path.front() != '/') path.insert(path.begin(), '/');",
       'const std::string url = base + path;',
       'nymfetch::performFetch(\n          url, "POST",',
       'if (!client.is_connected())'
+    ])
+  })
+
+  it('is set right after the address is parsed', () => {
+    const wallet = patchWalletCpp(walletCpp.join(''))
+    assert.ok(
+      wallet.includes(
+        walletCpp[1] + '      rpc::bind_server(data_->client, url);'
+      )
+    )
+    const manager = patchWalletManagerCpp(walletManagerCpp.join(''))
+    assert.ok(
+      manager.includes(
+        walletManagerCpp[1] + '        rpc::bind_server(client_, url);'
+      )
+    )
+  })
+
+  it('is set before the refresh thread changes any state', () => {
+    const wallet = patchWalletCpp(walletCpp.join(''))
+    assertOrder(wallet.slice(wallet.indexOf('void wallet::startRefresh()')), [
+      'if (!data_->client.server_bound)\n      return;',
+      'lock{thread_sync_}',
+      'old_state = thread_state_;'
     ])
   })
 })

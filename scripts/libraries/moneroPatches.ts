@@ -29,7 +29,7 @@ export function patchHttpCpp(source: string): string {
 namespace nymfetch {
   struct Response { int status; std::string body; };
   bool isEnabled();
-  std::string getBaseUrl();
+  bool isOpeningAddressUsable();
   Response performFetch(
       const std::string& url,
       const std::string& method,
@@ -46,7 +46,9 @@ namespace rn_nym_http {
 // transport (mixFetch through the Nym mixnet).
 class NymHttpClient final : public epee::net_utils::http::abstract_http_client {
 public:
-  NymHttpClient() = default;
+  // A client whose address is not usable fails every request.
+  explicit NymHttpClient(bool address_usable)
+      : m_address_usable(address_usable) {}
   ~NymHttpClient() override = default;
 
   bool set_proxy(const std::string& /*address*/) override { return true; }
@@ -107,8 +109,8 @@ private:
                     ppresponse_info,
                 const epee::net_utils::http::fields_list& additional_params) {
     // Monerod wallet2 calls carry their target through set_server(), so
-    // use that per-client state instead of the global LWSF base URL.
-    if (m_host.empty()) return false;
+    // each client uses its own host and port.
+    if (!m_address_usable || m_host.empty()) return false;
     // wallet2 re-issues set_server() with autodetect SSL during sync, so
     // m_use_https is unreliable and would emit http:// on port 443, breaking
     // every monerod RPC under Nym (sync, fee/output queries, broadcast). The
@@ -120,13 +122,16 @@ private:
     // deliberately passes use_ssl=false for lwsf's TLS behavior; see the
     // comment in monero-methods.cpp openWallet).
     const bool use_https = m_use_https || m_port == "443";
-    std::string base = (use_https ? "https://" : "http://") + m_host;
+    // The URL parser removes the brackets of an IPv6 host.
+    const bool is_ipv6 = m_host.find(':') != std::string::npos;
+    std::string base = use_https ? "https://" : "http://";
+    base += is_ipv6 ? "[" + m_host + "]" : m_host;
     if (!m_port.empty()) base += ":" + m_port;
     std::string path(uri.data(), uri.size());
     if (path.empty() || path.front() != '/') path.insert(path.begin(), '/');
     const std::string url = base + path;
 
-    // Serialize additional_params + a Host header into a tiny hand-rolled
+    // Serialize additional_params into a tiny hand-rolled
     // JSON object. We keep this dependency-free to avoid pulling rapidjson
     // through the epee layer.
     std::string headersJson = "{";
@@ -198,6 +203,7 @@ private:
     return out;
   }
 
+  const bool m_address_usable;
   epee::net_utils::http::http_response_info m_response_info;
   std::string m_host;
   std::string m_port;
@@ -222,7 +228,7 @@ private:
   // monerod RPC calls travel through Nym like the lwsf backend does.
   if (nymfetch::isEnabled()) {
     return std::unique_ptr<epee::net_utils::http::abstract_http_client>(
-        new rn_nym_http::NymHttpClient());
+        new rn_nym_http::NymHttpClient(nymfetch::isOpeningAddressUsable()));
   }
   return std::unique_ptr<epee::net_utils::http::abstract_http_client>(new client());
 }`

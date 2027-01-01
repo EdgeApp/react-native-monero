@@ -131,12 +131,22 @@ export class CppBridge {
   /**
    * Open or create a wallet. If already open, returns current status.
    * If wallet exists on disk, opens it. Otherwise creates from mnemonic.
+   * An open wallet keeps its daemon address until `closeWallet`.
    * @param walletId - Unique identifier for the wallet
    * @param backend - Backend type ("lws" or "monerod")
    * @param mnemonic - The 25-word mnemonic seed
    * @param nettype - Network type (0=mainnet, 1=testnet, 2=stagenet)
    * @param restoreHeight - Block height to restore from
-   * @param daemonAddress - Daemon address to connect to
+   * @param daemonAddress - Daemon address to connect to. For a light wallet
+   *                        server, `http://` or `https://`, a host, and an
+   *                        optional port and path. For a full node, a host
+   *                        with `http://` or `https://` in front, a port
+   *                        behind it, or both; a path is ignored. With Nym,
+   *                        `https` to a full node works on port 443 only.
+   *                        With Nym, there is no `@` before the path, and no
+   *                        `#`, `?`, `\` or white space in the host. This call
+   *                        resolves for other forms too, but requests over Nym
+   *                        cannot use them.
    * @returns Current wallet status (heights and balances)
    */
   async openWallet(
@@ -363,9 +373,10 @@ export class CppBridge {
    * call `resolveFetch` / `rejectFetch` to complete the request.
    *
    * @param enabled - Whether to route HTTP through the JS fetch bridge
-   * @param baseUrl - scheme://host[:port] of the LWSF server (must match
-   *                  the daemon address used at openWallet time). Empty
-   *                  when disabling.
+   * @param baseUrl - scheme://host[:port] of the LWSF server, for versions of
+   *                  the native library without `hasWalletServers`. Versions
+   *                  that have it ignore this, since each wallet keeps the
+   *                  daemon address from openWallet.
    */
   async setNymEnabled(enabled: boolean, baseUrl: string): Promise<void> {
     await this.module.callMonero('setNymEnabled', [

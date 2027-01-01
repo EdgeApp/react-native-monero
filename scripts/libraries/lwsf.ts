@@ -4,7 +4,12 @@ import { join } from 'path'
 import { getRepo } from '../utils/common'
 import { defineLib } from '../utils/lib'
 import { addTask } from '../utils/tasks'
-import { patchRpcCpp } from './lwsfPatches'
+import {
+  patchRpcCpp,
+  patchRpcH,
+  patchWalletCpp,
+  patchWalletManagerCpp
+} from './lwsfPatches'
 import { patchHttpCpp } from './moneroPatches'
 
 const moneroHash = '38bc62741b82cca179fb8e3437a388b0e0f67842' // Nov 7, 2025
@@ -14,7 +19,7 @@ const moneroHash = '38bc62741b82cca179fb8e3437a388b0e0f67842' // Nov 7, 2025
 // the build silently reuses the cached (stale-patched) monero tree. The literal
 // tag does not hash the patch content, so edits here are invisible to the cache
 // otherwise.
-const moneroPatchTag = '1-esect'
+const moneroPatchTag = '2-node-server'
 
 addTask({
   name: 'monero.clone',
@@ -119,7 +124,7 @@ export const lwsf = defineLib({
   // Bump this whenever the patches in lwsfPatches.ts change, or the build
   // silently reuses the cached (unpatched) library. The literal tag does not
   // hash the patch content, so edits here are invisible to the cache otherwise.
-  cacheTag: '2-da8e261-txcap',
+  cacheTag: '3-da8e261-server-address',
   libDeps: ['boost', 'libsodium', 'libunbound', 'libzmq', 'openssl'],
   deps: ['monero.clone'],
 
@@ -131,13 +136,20 @@ export const lwsf = defineLib({
   hash: 'da8e2617958312f10fe4406808c2a951c5cf0a09',
 
   async build(build, platform, prefixPath) {
-    // Patch rpc.cpp to support api_key injection in HTTP requests
-    // and to optionally route requests through a JS-side fetch bridge
+    // Keep one server address per client, add the light wallet setting to
+    // requests, and optionally route requests through a JS-side fetch bridge
     // (used for Nym mixnet support).
-    const rpcPath = join(build.cwd, 'src/rpc.cpp')
-    const rpcCpp = await readFile(rpcPath, 'utf8')
-    await writeFile(rpcPath, patchRpcCpp(rpcCpp), 'utf8')
-    build.log('Patched rpc.cpp for api_key and nym-fetch support')
+    const patches: Array<[string, (source: string) => string]> = [
+      ['src/rpc.h', patchRpcH],
+      ['src/rpc.cpp', patchRpcCpp],
+      ['src/wallet.cpp', patchWalletCpp],
+      ['src/wallet_manager.cpp', patchWalletManagerCpp]
+    ]
+    for (const [file, patch] of patches) {
+      const path = join(build.cwd, file)
+      await writeFile(path, patch(await readFile(path, 'utf8')), 'utf8')
+      build.log(`Patched ${file}`)
+    }
 
     build.exportEnv({
       PKG_CONFIG_PATH: join(prefixPath, '/lib/pkgconfig')

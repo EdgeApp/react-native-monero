@@ -34,14 +34,47 @@ describe('patchHttpCpp', () => {
   })
 
   it('uses the host and port of each client', () => {
-    assert.ok(patched.includes('if (!m_port.empty()) base += ":" + m_port;'))
-    assert.ok(patched.includes('const std::string url = base + path;'))
+    for (const line of [
+      'const bool use_https = m_use_https || m_port == "443";',
+      'std::string base = use_https ? "https://" : "http://";',
+      'if (!m_port.empty()) base += ":" + m_port;',
+      'std::string path(uri.data(), uri.size());',
+      "if (path.empty() || path.front() != '/') path.insert(path.begin(), '/');",
+      'const std::string url = base + path;'
+    ]) {
+      assert.ok(patched.includes(`    ${line}\n`), line)
+    }
   })
 
-  it('creates the JS fetch client while Nym is on', () => {
+  it('puts brackets around an IPv6 host', () => {
+    assert.ok(
+      patched.includes(
+        "const bool is_ipv6 = m_host.find(':') != std::string::npos;"
+      )
+    )
+    assert.ok(
+      patched.includes('base += is_ipv6 ? "[" + m_host + "]" : m_host;')
+    )
+  })
+
+  it('checks the address before it sends a request', () => {
+    assert.ok(
+      patched.includes(`explicit NymHttpClient(bool address_usable)
+      : m_address_usable(address_usable) {}`)
+    )
+    const check = patched.indexOf(
+      'if (!m_address_usable || m_host.empty()) return false;'
+    )
+    assert.ok(check > 0)
+    assert.ok(check < patched.indexOf('nymfetch::performFetch('))
+  })
+
+  it('creates the client with the address check of the opening wallet', () => {
     const create = patched.slice(patched.indexOf('client_factory::create()'))
     assert.ok(create.includes('if (nymfetch::isEnabled())'))
-    assert.ok(create.includes('new rn_nym_http::NymHttpClient()'))
+    assert.ok(
+      create.includes('NymHttpClient(nymfetch::isOpeningAddressUsable())')
+    )
     assert.ok(create.includes('(new client());'))
   })
 })

@@ -36,9 +36,10 @@ import { join } from 'node:path'
 // This file is one of nine copies, one in each library the runner packs, and
 // Masonfile.test.ts beside it is the same in all of them. Only PACK, and
 // what PACK alone uses, is a repository's own (zcash-native also imports
-// Node's modules without `node:`, which its older types do not know). Change
-// the rest in all nine. A repository that installs with yarn 1 refuses pins
-// (refuseYarnPins).
+// Node's modules without `node:`, which its older types do not know, and the
+// `test` stage of react-native-monero also installs g++, for
+// scripts/nodeAddress.test.ts). Change the rest in all nine. A repository that
+// installs with yarn 1 refuses pins (refuseYarnPins).
 
 /** How this repository installs and builds before `npm pack`. */
 interface PackConfig {
@@ -253,7 +254,8 @@ export function setup(m: Setup): void {
       } else {
         w.stage('test', {
           on: LINUX,
-          tools: { node: PACK.tools.node ?? '22' },
+          // g++ is for scripts/nodeAddress.test.ts:
+          tools: { node: PACK.tools.node ?? '22', apt: ['g++'] },
           timeout: '1h',
           activityTimeout: '20m',
           run: runTests
