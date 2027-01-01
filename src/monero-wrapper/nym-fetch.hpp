@@ -41,12 +41,13 @@ void setEnabled(bool enabled);
 bool isEnabled();
 
 /**
- * Base URL (scheme://host[:port]) that all LWSF requests will be prefixed
- * with when the nym hook is active. We don't rely on epee::http_client's
- * stored host/port because those don't carry scheme information.
+ * Whether requests over Nym can use the full node address of the wallet that
+ * is opening (see node-address.hpp). openWallet sets it while it opens a
+ * wallet. If Nym is on then, the full node client takes the value when it is
+ * created, and fails every request when it is false.
  */
-void setBaseUrl(const std::string& baseUrl);
-std::string getBaseUrl();
+void setOpeningAddressUsable(bool usable);
+bool isOpeningAddressUsable();
 
 /** Response shape returned by performFetch. */
 struct Response {

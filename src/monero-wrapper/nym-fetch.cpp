@@ -25,8 +25,7 @@ FetchRequestCallback g_requestCb;
 
 std::atomic<bool> g_enabled{false};
 
-std::mutex g_baseUrlMutex;
-std::string g_baseUrl;
+std::atomic<bool> g_openingAddressUsable{true};
 
 std::mutex g_mapMutex;
 std::unordered_map<std::string, std::shared_ptr<PendingRequest>> g_pending;
@@ -53,18 +52,12 @@ bool isEnabled() {
     return g_enabled.load();
 }
 
-void setBaseUrl(const std::string& baseUrl) {
-    std::lock_guard<std::mutex> lock(g_baseUrlMutex);
-    g_baseUrl = baseUrl;
-    // Strip trailing slash so callers can always do base + "/" + path.
-    while (!g_baseUrl.empty() && g_baseUrl.back() == '/') {
-        g_baseUrl.pop_back();
-    }
+void setOpeningAddressUsable(bool usable) {
+    g_openingAddressUsable.store(usable);
 }
 
-std::string getBaseUrl() {
-    std::lock_guard<std::mutex> lock(g_baseUrlMutex);
-    return g_baseUrl;
+bool isOpeningAddressUsable() {
+    return g_openingAddressUsable.load();
 }
 
 Response performFetch(

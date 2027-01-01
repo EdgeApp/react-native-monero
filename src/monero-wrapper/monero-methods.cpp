@@ -13,6 +13,7 @@
 #include <chrono>
 #include <thread>
 #include "monero-methods.hpp"
+#include "node-address.hpp"
 #include "nym-fetch.hpp"
 #include "wallet/api/wallet2_api.h"
 #include "lws_frontend.h"
@@ -499,6 +500,23 @@ std::string isValidAddress(const std::vector<std::string> &args) {
 }
 
 /**
+ * Carries what openWallet knows about the address to the client that the new
+ * wallet creates. Goes back to the default on every exit. All wallets share
+ * this one value, so openWallet calls have to run one at a time, as they do on
+ * the serial bridge queue.
+ */
+class OpeningGuard {
+public:
+  explicit OpeningGuard(bool addressUsable) {
+    nymfetch::setOpeningAddressUsable(addressUsable);
+  }
+  ~OpeningGuard() { nymfetch::setOpeningAddressUsable(true); }
+
+  OpeningGuard(const OpeningGuard&) = delete;
+  OpeningGuard& operator=(const OpeningGuard&) = delete;
+};
+
+/**
  * Open or create a wallet.
  * Args: documentDirectory, walletId, backend, mnemonic, password, nettype, restoreHeight, daemonAddress
  * Returns: JSON with syncedHeight, networkHeight, balance, and unlockedBalance
@@ -545,6 +563,10 @@ std::string openWallet(const std::vector<std::string> &args) {
   requireSafeWalletId(walletId);
   std::string path = documentDirectory + "/" + backend + "_" + walletId;
   
+  // The light wallet backend checks the address itself, in rpc::bind_server.
+  const bool isLws = (backend == "lws");
+  const OpeningGuard openingGuard(isLws || isUsableNodeAddress(daemonAddress));
+
   Monero::Wallet* wallet = nullptr;
   
   if (manager->walletExists(path)) {
@@ -564,7 +586,6 @@ std::string openWallet(const std::vector<std::string> &args) {
     throw std::runtime_error("Wallet error: " + error);
   }
   
-  bool isLws = (backend == "lws");
   // Always pass use_ssl=false here; the backends derive TLS from the address
   // scheme instead. wallet2 drops this flag entirely (WalletImpl::doInit calls
   // wallet2::init without it, which defaults to ssl_support_autodetect), so it
@@ -1109,7 +1130,7 @@ std::string encodeUri(const std::vector<std::string> &args) {
 }
 
 /**
- * Set the API key for LWS requests.
+ * Keep this setting for the light wallets that open after this call.
  * Args: apiKey
  * Returns: "ok"
  */
@@ -1120,19 +1141,27 @@ std::string setLwsApiKey(const std::vector<std::string> &args) {
 }
 
 /**
+ * Says that each wallet keeps its own server address. Consumers look for this
+ * method's name in the native module's `methodNames`.
+ * Args: none
+ * Returns: "true"
+ */
+std::string hasWalletServers(const std::vector<std::string> &args) {
+  return "true";
+}
+
+/**
  * Enable or disable routing LWSF HTTP requests through the JS fetch bridge
  * (used for Nym mixnet support).
  *
  * Args:
  *   enabled  - "true" or "false"
- *   baseUrl  - scheme://host[:port] for the LWSF server; used when enabled
+ *   baseUrl  - ignored, since each wallet keeps its own server address
  * Returns: "ok"
  */
 std::string setNymEnabled(const std::vector<std::string> &args) {
   const std::string& enabledStr = args[0];
-  const std::string& baseUrl = args[1];
   const bool enabled = (enabledStr == "true" || enabledStr == "1");
-  nymfetch::setBaseUrl(baseUrl);
   nymfetch::setEnabled(enabled);
   return "ok";
 }
@@ -1194,6 +1223,7 @@ const MoneroMethod moneroMethods[] = {
   { "parseUri", 2, parseUri },
   { "encodeUri", 6, encodeUri },
   { "setLwsApiKey", 1, setLwsApiKey },
+  { "hasWalletServers", 0, hasWalletServers },
   { "setNymEnabled", 2, setNymEnabled },
   { "resolveFetch", 3, resolveFetch },
   { "rejectFetch", 2, rejectFetch },
