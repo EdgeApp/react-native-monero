@@ -27,6 +27,8 @@ std::atomic<bool> g_enabled{false};
 
 std::atomic<bool> g_openingAddressUsable{true};
 
+std::atomic<OpeningChoice> g_openingChoice{OpeningChoice::notDeclared};
+
 std::mutex g_mapMutex;
 std::unordered_map<std::string, std::shared_ptr<PendingRequest>> g_pending;
 std::atomic<std::uint64_t> g_nextRequestId{1};
@@ -58,6 +60,20 @@ void setOpeningAddressUsable(bool usable) {
 
 bool isOpeningAddressUsable() {
     return g_openingAddressUsable.load();
+}
+
+void setOpeningChoice(OpeningChoice choice) {
+    g_openingChoice.store(choice);
+}
+
+bool isOpeningWithNym() {
+    const OpeningChoice choice = g_openingChoice.load();
+    if (choice == OpeningChoice::notDeclared) return isEnabled();
+    return choice == OpeningChoice::withNym;
+}
+
+bool isOpeningWaiting() {
+    return g_openingChoice.load() == OpeningChoice::withNym;
 }
 
 Response performFetch(

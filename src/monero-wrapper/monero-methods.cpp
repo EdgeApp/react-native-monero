@@ -15,6 +15,7 @@
 #include "monero-methods.hpp"
 #include "node-address.hpp"
 #include "nym-fetch.hpp"
+#include "wallet-nym.hpp"
 #include "wallet/api/wallet2_api.h"
 #include "lws_frontend.h"
 
@@ -199,6 +200,15 @@ struct WalletEntry {
  * g_wallets from any other thread without adding synchronization.
  */
 static std::map<std::string, WalletEntry> g_wallets;
+
+/**
+ * What setWalletNym declared for each wallet. openWallet reads it when it
+ * really opens a wallet. closeWallet and deleteWallet leave it as it is, so a
+ * wallet that was declared always opens with its choice.
+ *
+ * Thread-safety: same serial-bridge-queue guarantee as g_wallets.
+ */
+static WalletNymChoices g_walletNym;
 
 /** A signed-but-not-yet-broadcast transaction and the wallet that owns it. */
 struct RetainedTx {
@@ -500,23 +510,6 @@ std::string isValidAddress(const std::vector<std::string> &args) {
 }
 
 /**
- * Carries what openWallet knows about the address to the client that the new
- * wallet creates. Goes back to the default on every exit. All wallets share
- * this one value, so openWallet calls have to run one at a time, as they do on
- * the serial bridge queue.
- */
-class OpeningGuard {
-public:
-  explicit OpeningGuard(bool addressUsable) {
-    nymfetch::setOpeningAddressUsable(addressUsable);
-  }
-  ~OpeningGuard() { nymfetch::setOpeningAddressUsable(true); }
-
-  OpeningGuard(const OpeningGuard&) = delete;
-  OpeningGuard& operator=(const OpeningGuard&) = delete;
-};
-
-/**
  * Open or create a wallet.
  * Args: documentDirectory, walletId, backend, mnemonic, password, nettype, restoreHeight, daemonAddress
  * Returns: JSON with syncedHeight, networkHeight, balance, and unlockedBalance
@@ -565,7 +558,9 @@ std::string openWallet(const std::vector<std::string> &args) {
   
   // The light wallet backend checks the address itself, in rpc::bind_server.
   const bool isLws = (backend == "lws");
-  const OpeningGuard openingGuard(isLws || isUsableNodeAddress(daemonAddress));
+  const OpeningGuard openingGuard(
+    isLws || isUsableNodeAddress(daemonAddress),
+    g_walletNym.find(walletId));
 
   Monero::Wallet* wallet = nullptr;
   
@@ -697,6 +692,7 @@ std::string closeWallet(const std::vector<std::string> &args) {
 
 /**
  * Delete a wallet's files from disk. Closes the wallet first if it's open.
+ * What setWalletNym declared for the wallet stays.
  * Args: documentDirectory, walletId, backend
  * Returns: "ok"
  */
@@ -1151,8 +1147,27 @@ std::string hasWalletServers(const std::vector<std::string> &args) {
 }
 
 /**
+ * Declare whether a wallet is opened with Nym. The wallet takes the latest
+ * choice when it opens, and its client keeps it until the wallet closes. The
+ * wallet does not need to exist yet, and one that is open does not change. The
+ * choice stays until the next call for this wallet, or until the app ends.
+ *
+ * Args:
+ *   walletId  - the wallet
+ *   useNym    - "true" or "false"
+ * Returns: "ok"
+ */
+std::string setWalletNym(const std::vector<std::string> &args) {
+  const std::string& walletId = args[0];
+  requireSafeWalletId(walletId);
+  g_walletNym.set(walletId, args[1]);
+  return "ok";
+}
+
+/**
  * Enable or disable routing LWSF HTTP requests through the JS fetch bridge
- * (used for Nym mixnet support).
+ * (used for Nym mixnet support). While it is off, the requests of a wallet
+ * declared with Nym (see setWalletNym) fail until it is on again.
  *
  * Args:
  *   enabled  - "true" or "false"
@@ -1224,6 +1239,7 @@ const MoneroMethod moneroMethods[] = {
   { "encodeUri", 6, encodeUri },
   { "setLwsApiKey", 1, setLwsApiKey },
   { "hasWalletServers", 0, hasWalletServers },
+  { "setWalletNym", 2, setWalletNym },
   { "setNymEnabled", 2, setNymEnabled },
   { "resolveFetch", 3, resolveFetch },
   { "rejectFetch", 2, rejectFetch },

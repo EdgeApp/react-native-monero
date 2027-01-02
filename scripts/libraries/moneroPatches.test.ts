@@ -59,8 +59,8 @@ describe('patchHttpCpp', () => {
 
   it('checks the address before it sends a request', () => {
     assert.ok(
-      patched.includes(`explicit NymHttpClient(bool address_usable)
-      : m_address_usable(address_usable) {}`)
+      patched.includes(`NymHttpClient(bool address_usable, bool waits_for_nym)
+      : m_address_usable(address_usable), m_waits_for_nym(waits_for_nym) {}`)
     )
     const check = patched.indexOf(
       'if (!m_address_usable || m_host.empty()) return false;'
@@ -69,12 +69,28 @@ describe('patchHttpCpp', () => {
     assert.ok(check < patched.indexOf('nymfetch::performFetch('))
   })
 
-  it('creates the client with the address check of the opening wallet', () => {
-    const create = patched.slice(patched.indexOf('client_factory::create()'))
-    assert.ok(create.includes('if (nymfetch::isEnabled())'))
-    assert.ok(
-      create.includes('NymHttpClient(nymfetch::isOpeningAddressUsable())')
+  it('waits for Nym after the address check, before it sends a request', () => {
+    const dispatch = patched.slice(patched.indexOf('bool dispatch('))
+    const address = dispatch.indexOf('if (!m_address_usable ||')
+    const wait = dispatch.indexOf(
+      'if (m_waits_for_nym && !nymfetch::isEnabled()) return false;'
     )
-    assert.ok(create.includes('(new client());'))
+    assert.ok(address > 0)
+    assert.ok(address < wait)
+    assert.ok(wait < dispatch.indexOf('nymfetch::performFetch('))
+  })
+
+  it('creates the client by the choice of the opening wallet', () => {
+    const create = patched.slice(patched.indexOf('client_factory::create()'))
+    assert.ok(!create.includes('isEnabled()'))
+    assert.ok(
+      create.includes(`  if (nymfetch::isOpeningWithNym()) {
+    return std::unique_ptr<epee::net_utils::http::abstract_http_client>(
+        new rn_nym_http::NymHttpClient(
+            nymfetch::isOpeningAddressUsable(), nymfetch::isOpeningWaiting()));
+  }
+  return std::unique_ptr<epee::net_utils::http::abstract_http_client>(new client());
+`)
+    )
   })
 })

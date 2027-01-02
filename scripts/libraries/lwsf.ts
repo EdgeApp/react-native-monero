@@ -19,7 +19,7 @@ const moneroHash = '38bc62741b82cca179fb8e3437a388b0e0f67842' // Nov 7, 2025
 // the build silently reuses the cached (stale-patched) monero tree. The literal
 // tag does not hash the patch content, so edits here are invisible to the cache
 // otherwise.
-const moneroPatchTag = '2-node-server'
+const moneroPatchTag = '3-nym-per-wallet'
 
 addTask({
   name: 'monero.clone',
@@ -109,8 +109,8 @@ addTask({
     await writeFile(mdbPath, patchedMdbC, 'utf8')
 
     // Make `client_factory::create()` return the JS fetch client for wallet2's
-    // (monerod) HTTP calls if the nym-fetch interceptor is enabled when wallet2
-    // creates its client.
+    // (monerod) HTTP calls if the wallet opens with Nym or, when its choice is
+    // not declared, if the nym-fetch interceptor is enabled at that time.
     const httpCppPath = join(build.basePath, 'monero/src/net/http.cpp')
     const httpCpp = await readFile(httpCppPath, 'utf8')
     await writeFile(httpCppPath, patchHttpCpp(httpCpp), 'utf8')
@@ -124,7 +124,7 @@ export const lwsf = defineLib({
   // Bump this whenever the patches in lwsfPatches.ts change, or the build
   // silently reuses the cached (unpatched) library. The literal tag does not
   // hash the patch content, so edits here are invisible to the cache otherwise.
-  cacheTag: '4-da8e261-light-settings',
+  cacheTag: '5-da8e261-nym-per-wallet',
   libDeps: ['boost', 'libsodium', 'libunbound', 'libzmq', 'openssl'],
   deps: ['monero.clone'],
 
@@ -137,8 +137,9 @@ export const lwsf = defineLib({
 
   async build(build, platform, prefixPath) {
     // Keep one server address per client, add the light wallet setting to
-    // requests, and optionally route requests through a JS-side fetch bridge
-    // (used for Nym mixnet support).
+    // requests, optionally route requests through a JS-side fetch bridge (used
+    // for Nym mixnet support), and fail the requests of a client that waits for
+    // Nym while Nym is off.
     const patches: Array<[string, (source: string) => string]> = [
       ['src/rpc.h', patchRpcH],
       ['src/rpc.cpp', patchRpcCpp],

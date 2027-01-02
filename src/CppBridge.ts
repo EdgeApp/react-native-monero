@@ -131,8 +131,8 @@ export class CppBridge {
   /**
    * Open or create a wallet. If already open, returns current status.
    * If wallet exists on disk, opens it. Otherwise creates from mnemonic.
-   * An open wallet keeps its daemon address, and a light wallet its
-   * `setLwsApiKey` setting, until `closeWallet`.
+   * An open wallet keeps its daemon address and its `setWalletNym` choice, and
+   * a light wallet its `setLwsApiKey` setting, until `closeWallet`.
    * @param walletId - Unique identifier for the wallet
    * @param backend - Backend type ("lws" or "monerod")
    * @param mnemonic - The 25-word mnemonic seed
@@ -192,6 +192,7 @@ export class CppBridge {
 
   /**
    * Delete a wallet's files from disk. Closes the wallet first if it's open.
+   * Its `setWalletNym` choice stays.
    * @param walletId - Unique identifier for the wallet
    * @param backend - Backend type ('lws' or 'monerod')
    */
@@ -372,6 +373,36 @@ export class CppBridge {
   }
 
   /**
+   * Declare whether a wallet is opened with Nym. Call this before `openWallet`.
+   * The wallet takes the latest choice when it opens and keeps it until it
+   * closes. A wallet that is already open does not change.
+   *
+   * The choice stays for later openings, also after `closeWallet` or
+   * `deleteWallet`, until the next call for this wallet. It is kept in memory
+   * only, so declare it again after the app restarts.
+   *
+   * A wallet opened with Nym waits for Nym: while the interceptor is off (see
+   * `setNymEnabled`) its requests fail. It keeps its last balance, and tries to
+   * update again by itself. A send fails with an error meanwhile and is not
+   * tried again, so make it again later. A full node wallet opened without Nym
+   * uses the default client. A light wallet opened without Nym follows the
+   * interceptor.
+   *
+   * When nothing is declared, a light wallet follows the interceptor, and a
+   * full node wallet uses Nym if the interceptor is on when it opens.
+   *
+   * Only for native libraries with `setWalletNym` in their `methodNames`.
+   * @param walletId - Unique identifier for the wallet, which need not exist
+   * @param useNym - Whether the wallet is opened with Nym
+   */
+  async setWalletNym(walletId: string, useNym: boolean): Promise<void> {
+    await this.module.callMonero('setWalletNym', [
+      walletId,
+      useNym ? 'true' : 'false'
+    ])
+  }
+
+  /**
    * Enable or disable the Nym fetch interceptor.
    *
    * When enabled, all LWSF HTTP POST requests that the C++ wallet code
@@ -379,6 +410,9 @@ export class CppBridge {
    * consumer must register a handler via `NativeEventEmitter` on the
    * "MoneroWalletEvent" event with `eventName === 'nymFetchRequest'` and
    * call `resolveFetch` / `rejectFetch` to complete the request.
+   *
+   * When disabled, the requests of a wallet declared with Nym (see
+   * `setWalletNym`) fail until it is enabled again.
    *
    * @param enabled - Whether to route HTTP through the JS fetch bridge
    * @param baseUrl - scheme://host[:port] of the LWSF server, for versions of

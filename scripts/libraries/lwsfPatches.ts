@@ -2,8 +2,8 @@ import { replaceOnce } from '../utils/patch'
 
 /**
  * Patches src/rpc.h so that each HTTP client keeps the address of its own
- * server and its light wallet setting, and declares `bind_server`, which
- * fills them.
+ * server, its light wallet setting and whether it waits for Nym, and declares
+ * `bind_server`, which fills them.
  */
 export function patchRpcH(source: string): string {
   const withStd = replaceOnce(
@@ -37,13 +37,15 @@ export function patchRpcH(source: string): string {
     std::string api_key;
     //! scheme://host[:port] for requests over Nym, empty when not usable
     std::string nym_base_url;
+    //! True for a wallet declared with Nym, whose requests fail while Nym is off
+    bool waits_for_nym = false;
     //! True once \`bind_server\` has run
     std::atomic<bool> server_bound{false};
   };
 
-  //! Keep the address of the server at \`url\`, and the current light wallet
-  //! setting, in \`client\`. Call right after \`parse_url\`. Trims the scheme of
-  //! \`url\` and makes it lower case.
+  //! Keep the address of the server at \`url\`, the current light wallet setting,
+  //! and whether the opening wallet waits for Nym, in \`client\`. Call right
+  //! after \`parse_url\`. Trims the scheme of \`url\` and makes it lower case.
   void bind_server(http_client& client, epee::net_utils::http::url_content& url);
 `
   )
@@ -52,7 +54,8 @@ export function patchRpcH(source: string): string {
 /**
  * Patches src/rpc.cpp to add the light wallet setting to requests, to
  * optionally route requests through a JS-side fetch bridge (used for Nym
- * mixnet support), and to define `bind_server`.
+ * mixnet support), to fail the requests of a client that waits for Nym while
+ * Nym is off, and to define `bind_server`.
  */
 export function patchRpcCpp(source: string): string {
   // Add the light wallet setting and the nym-fetch declarations after includes.
@@ -84,6 +87,7 @@ namespace lwsf { namespace config {
 namespace nymfetch {
   struct Response { int status; std::string body; };
   bool isEnabled();
+  bool isOpeningWaiting();
   Response performFetch(
       const std::string& url,
       const std::string& method,
@@ -93,7 +97,8 @@ namespace nymfetch {
 }`
   )
   // Define bind_server, and modify invoke_payload to (1) add the light wallet
-  // setting to the JSON body and (2) use the JS fetch bridge when Nym is enabled.
+  // setting to the JSON body, (2) fail the request of a client that waits for Nym
+  // while Nym is off, and (3) use the JS fetch bridge when Nym is enabled.
   // The address check in bind_server has the same rule for the host as
   // src/monero-wrapper/node-address.hpp, and edge-currency-accountbased logs by
   // it, so keep them equal.
@@ -145,6 +150,8 @@ namespace nymfetch {
       client.nym_base_url = std::move(base);
     }
 
+    client.waits_for_nym = nymfetch::isOpeningWaiting();
+
     client.server_bound = true;
   }
 
@@ -181,7 +188,11 @@ namespace nymfetch {
     // Nym path: delegate to the JS fetch bridge. The JS layer is responsible
     // for actually executing the request through mixFetch. Keep this block
     // before the socket connect below, which is only for requests without Nym.
-    if (nymfetch::isEnabled()) {
+    // One reading decides both the check and the route, since Nym can stop at
+    // any moment.
+    const bool nym_enabled = nymfetch::isEnabled();
+    if (client.waits_for_nym && !nym_enabled) return {error::no_response};
+    if (nym_enabled) {
       const std::string& base = client.nym_base_url;
       if (base.empty()) return {error::no_response};
       std::string path(endpoint.data(), endpoint.size());

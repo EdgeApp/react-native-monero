@@ -2,11 +2,12 @@ import { replaceOnce } from '../utils/patch'
 
 /**
  * Patches monero/src/net/http.cpp so that `client_factory::create()`
- * returns a nym-aware http client when the nym-fetch interceptor is
- * enabled. This routes all wallet2-driven (monerod) HTTP calls through
- * the JS fetch bridge the same way the LWSF backend is routed via the
- * rpc.cpp patch. When nym is disabled the factory returns the default
- * `client`.
+ * returns a nym-aware http client for a wallet that is opened with Nym,
+ * and the default `client` for one that is opened without it. When the
+ * wallet's choice is not declared, it returns the nym-aware client if the
+ * nym-fetch interceptor is enabled at that time. The nym-aware client routes
+ * all wallet2-driven (monerod) HTTP calls through the JS fetch bridge the
+ * same way the LWSF backend is routed via the rpc.cpp patch.
  */
 export function patchHttpCpp(source: string): string {
   const withClient = replaceOnce(
@@ -30,6 +31,8 @@ namespace nymfetch {
   struct Response { int status; std::string body; };
   bool isEnabled();
   bool isOpeningAddressUsable();
+  bool isOpeningWithNym();
+  bool isOpeningWaiting();
   Response performFetch(
       const std::string& url,
       const std::string& method,
@@ -46,9 +49,10 @@ namespace rn_nym_http {
 // transport (mixFetch through the Nym mixnet).
 class NymHttpClient final : public epee::net_utils::http::abstract_http_client {
 public:
-  // A client whose address is not usable fails every request.
-  explicit NymHttpClient(bool address_usable)
-      : m_address_usable(address_usable) {}
+  // A client whose address is not usable fails every request. One that waits
+  // for Nym fails its requests while Nym is off.
+  NymHttpClient(bool address_usable, bool waits_for_nym)
+      : m_address_usable(address_usable), m_waits_for_nym(waits_for_nym) {}
   ~NymHttpClient() override = default;
 
   bool set_proxy(const std::string& /*address*/) override { return true; }
@@ -111,6 +115,7 @@ private:
     // Monerod wallet2 calls carry their target through set_server(), so
     // each client uses its own host and port.
     if (!m_address_usable || m_host.empty()) return false;
+    if (m_waits_for_nym && !nymfetch::isEnabled()) return false;
     // wallet2 re-issues set_server() with autodetect SSL during sync, so
     // m_use_https is unreliable and would emit http:// on port 443, breaking
     // every monerod RPC under Nym (sync, fee/output queries, broadcast). The
@@ -204,6 +209,7 @@ private:
   }
 
   const bool m_address_usable;
+  const bool m_waits_for_nym;
   epee::net_utils::http::http_response_info m_response_info;
   std::string m_host;
   std::string m_port;
@@ -224,11 +230,13 @@ private:
 }`,
     `std::unique_ptr<epee::net_utils::http::abstract_http_client> client_factory::create()
 {
-  // react-native build: divert to the JS fetch bridge when enabled so
-  // monerod RPC calls travel through Nym like the lwsf backend does.
-  if (nymfetch::isEnabled()) {
+  // react-native build: divert to the JS fetch bridge for a wallet that opens
+  // with Nym, so monerod RPC calls travel through Nym like the lwsf backend
+  // does.
+  if (nymfetch::isOpeningWithNym()) {
     return std::unique_ptr<epee::net_utils::http::abstract_http_client>(
-        new rn_nym_http::NymHttpClient(nymfetch::isOpeningAddressUsable()));
+        new rn_nym_http::NymHttpClient(
+            nymfetch::isOpeningAddressUsable(), nymfetch::isOpeningWaiting()));
   }
   return std::unique_ptr<epee::net_utils::http::abstract_http_client>(new client());
 }`

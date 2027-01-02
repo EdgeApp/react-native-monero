@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
+import { assertOrder } from '../utils/assertOrder'
 import {
   patchRpcCpp,
   patchRpcH,
@@ -101,16 +102,6 @@ const patches = {
   }
 }
 
-/** Asserts that the texts occur in `source`, in this order. */
-function assertOrder(source: string, texts: string[]): void {
-  let last = -1
-  for (const text of texts) {
-    const index = source.indexOf(text, last + 1)
-    assert.ok(index > last, `"${text}" is missing or out of order`)
-    last = index
-  }
-}
-
 for (const [name, { patch, parts }] of Object.entries(patches)) {
   describe(name, () => {
     it('throws when an anchor is missing or repeated', () => {
@@ -192,7 +183,7 @@ describe('server address', () => {
     assertOrder(invoke, [
       'real = std::string{prefix} + std::string{endpoint};',
       'endpoint = real;',
-      'if (nymfetch::isEnabled()) {',
+      'if (nym_enabled) {',
       'const std::string& base = client.nym_base_url;',
       'if (base.empty()) return {error::no_response};',
       'std::string path(endpoint.data(), endpoint.size());',
@@ -225,5 +216,35 @@ describe('server address', () => {
       'lock{thread_sync_}',
       'old_state = thread_state_;'
     ])
+  })
+})
+
+describe('choice of Nym', () => {
+  it('belongs to each client', () => {
+    assertOrder(header, [
+      'struct http_client :',
+      'bool waits_for_nym = false;',
+      '};'
+    ])
+  })
+
+  it('is taken from the opening wallet before the client is ready', () => {
+    assertOrder(bind, [
+      'client.waits_for_nym = nymfetch::isOpeningWaiting();',
+      'client.server_bound = true;'
+    ])
+  })
+
+  it('is checked with a single reading, before any route', () => {
+    assert.equal(invoke.split('isEnabled()').length - 1, 1)
+    assertOrder(invoke, [
+      'const bool nym_enabled = nymfetch::isEnabled();',
+      'if (client.waits_for_nym && !nym_enabled) return {error::no_response};',
+      'if (nym_enabled) {',
+      'nymfetch::performFetch(',
+      'client.is_connected()',
+      'client.connect('
+    ])
+    assert.equal(invoke.split('client.is_connected()').length - 1, 1)
   })
 })

@@ -35,7 +35,10 @@ void setFetchRequestCallback(FetchRequestCallback cb);
  *
  * While enabled, LWSF (and optionally wallet2) HTTP calls are redirected
  * through the registered FetchRequestCallback instead of the default
- * epee::http_client. Disabling returns the code path to normal behavior.
+ * epee::http_client. While disabled, the requests of a wallet declared with Nym
+ * (see isOpeningWaiting) fail until it is enabled again, and other LWSF calls
+ * use the default client. A full node wallet gets its client when it opens, so
+ * this does not change which client an open one has.
  */
 void setEnabled(bool enabled);
 bool isEnabled();
@@ -43,11 +46,34 @@ bool isEnabled();
 /**
  * Whether requests over Nym can use the full node address of the wallet that
  * is opening (see node-address.hpp). openWallet sets it while it opens a
- * wallet. If Nym is on then, the full node client takes the value when it is
- * created, and fails every request when it is false.
+ * wallet. If that wallet opens with Nym (see isOpeningWithNym), the full node
+ * client takes the value when it is created, and fails every request when it
+ * is false.
  */
 void setOpeningAddressUsable(bool usable);
 bool isOpeningAddressUsable();
+
+/** What setWalletNym declared for a wallet. */
+enum class OpeningChoice { notDeclared, withNym, withoutNym };
+
+/**
+ * The choice of the wallet that is opening. openWallet sets it while it opens
+ * a wallet, and it is notDeclared at any other time.
+ */
+void setOpeningChoice(OpeningChoice choice);
+
+/**
+ * Whether the full node wallet that is opening gets the Nym client. Without a
+ * declared choice, that is whether the interceptor is on.
+ */
+bool isOpeningWithNym();
+
+/**
+ * Whether the wallet that is opening waits for Nym: its requests fail while the
+ * interceptor is off. True only for a wallet declared with Nym. Its HTTP client
+ * takes the value and keeps it until the wallet closes.
+ */
+bool isOpeningWaiting();
 
 /** Response shape returned by performFetch. */
 struct Response {
