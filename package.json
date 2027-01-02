@@ -34,7 +34,7 @@
     "prepare": "husky && lint-staged && rimraf lib && tsc",
     "precommit": "npm run lint && npm run types.masonfile",
     "build-native": "ZERO_AR_DATE=1 node -r sucrase/register ./scripts/build-native.ts",
-    "test": "node -r sucrase/register --test Masonfile.test.ts scripts/utils/patch.test.ts scripts/libraries/lwsfPatches.test.ts scripts/libraries/moneroPatches.test.ts scripts/nodeAddress.test.ts",
+    "test": "node -r sucrase/register --test Masonfile.test.ts scripts/utils/patch.test.ts scripts/libraries/lwsfPatches.test.ts scripts/libraries/moneroPatches.test.ts scripts/nodeAddress.test.ts scripts/walletNym.test.ts",
     "types.masonfile": "tsc -p tsconfig.masonfile.json"
   },
   "devDependencies": {
