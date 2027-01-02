@@ -1,11 +1,13 @@
 /* eslint-disable @typescript-eslint/no-floating-promises -- node:test waits for its own suites */
 
 import assert from 'node:assert/strict'
-import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
+
+import {
+  type CompiledProgram,
+  compileProgram,
+  skipWithoutCompiler
+} from './utils/compileProgram'
 
 // Prints one line for each address on the command line:
 const program = `#include <iostream>
@@ -56,35 +58,19 @@ const notUsable = [
   'http://[2001:db8::1#]:18081'
 ]
 
-const hasCompiler = spawnSync('c++', ['--version']).status === 0
-const skip = hasCompiler ? false : 'No C++ compiler named c++ was found'
-
-describe('isUsableNodeAddress', { skip }, () => {
-  let directory = ''
-  let binary = ''
+describe('isUsableNodeAddress', { skip: skipWithoutCompiler }, () => {
+  let compiled: CompiledProgram | undefined
 
   before(() => {
-    directory = mkdtempSync(join(tmpdir(), 'node-address-'))
-    binary = join(directory, 'check')
-    const source = join(directory, 'check.cpp')
-    writeFileSync(source, program)
-    execFileSync('c++', [
-      '-std=c++17',
-      `-I${join(__dirname, '../src/monero-wrapper')}`,
-      '-o',
-      binary,
-      source
-    ])
+    compiled = compileProgram(program)
   })
 
   after(() => {
-    rmSync(directory, { force: true, recursive: true })
+    compiled?.remove()
   })
 
-  const check = (addresses: string[]): Array<[string, string]> => {
-    const lines = execFileSync(binary, addresses, { encoding: 'utf8' })
-      .trim()
-      .split('\n')
+  const check = (addresses: string[]): Array<[string, string | undefined]> => {
+    const lines = compiled?.run(addresses) ?? []
     return addresses.map((address, i) => [address, lines[i]])
   }
 
